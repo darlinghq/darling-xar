@@ -271,7 +271,7 @@ _xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest
 		// BUG: a recent update to Apple's code introduced a bug because it assumes
 		//      that dirname is always set, even when only reading. to work around this,
 		//      let's always set the dirname.
-		XAR(ret)->dirname = xar_safe_dirname(file);
+		XAR(ret)->dirname = xar_safe_dirname(XAR(ret)->filename);
 #endif
 		inflateInit(&XAR(ret)->zs);
 		
