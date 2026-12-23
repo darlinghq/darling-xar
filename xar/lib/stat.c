@@ -338,8 +338,13 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 #ifdef HAVE_CHFLAGS
 	char *tmp;
 	u_int flags = 0;
+	const char *type = NULL;
 
 	if( xar_prop_get(f, XAR_FLAG_FORK, NULL) )
+		return 0;
+
+	xar_prop_get(f, "type", &type);
+	if( type && strcmp(type, "symlink") == 0 ) // chflags() would change the target
 		return 0;
 
 #ifdef UF_NODUMP
@@ -685,7 +690,8 @@ int32_t xar_set_perm(xar_t x, xar_file_t f, const char *file, char *buffer, size
 	} else {
 		tv[MTIME].tv_sec = time(NULL);
 	}
-	utimes(file, tv);
+	if( !opt || strcmp(opt, "symlink") != 0 ) // utimes() would change the target
+		utimes(file, tv);
 
 	return 0;
 }

@@ -757,7 +757,7 @@ static int32_t stragglers_extract(xar_t x, xar_file_t f, const char* file, void 
 			memset(&attrs, 0, sizeof(attrs));
 			attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
 			attrs.commonattr = ATTR_CMN_CRTIME;
-			setattrlist(file, &attrs, &ts, sizeof(ts), 0);
+			setattrlist(file, &attrs, &ts, sizeof(ts), FSOPT_NOFOLLOW);
 		}
 	}
 
