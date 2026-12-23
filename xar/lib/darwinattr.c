@@ -641,7 +641,7 @@ static int32_t underbar_extract(xar_t x, xar_file_t f, const char* file, void *c
 	free(tmp2);
 	free(dname);
 
-	DARWINATTR_CONTEXT(context)->fd = open(underbarname, O_RDWR | O_CREAT | O_TRUNC, 0);
+	DARWINATTR_CONTEXT(context)->fd = open(underbarname, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW, 0);
 	if( DARWINATTR_CONTEXT(context)->fd < 0 )
 		return -1;
 

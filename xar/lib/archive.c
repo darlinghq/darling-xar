@@ -1599,6 +1599,17 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 	
 	char* safe_path = xar_get_safe_path(f);
 	if (safe_path) {
+		// Do not write through a symlink, the archive may have created it.
+		const char *type = NULL;
+		xar_prop_get(f, "type", &type);
+		if (xar_path_has_symlink(safe_path, type && strcmp(type, "directory") == 0)) {
+			xar_err_new(x);
+			xar_err_set_file(x, f);
+			xar_err_set_string(x, "Not extracted, a directory in the path is a symlink");
+			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			free(safe_path);
+			return -1;
+		}
 		result = xar_extract_tofile(x, f, safe_path);
 		free(safe_path);
 	}
