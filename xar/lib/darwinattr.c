@@ -807,6 +807,10 @@ int32_t xar_darwinattr_extract(xar_t x, xar_file_t f, const char* file, char *bu
 	if( ea_extract(x, f, file, (void *)&context) == 0 )
 		return 0;
 #endif
+	const char *type = NULL;
+	xar_prop_get(f, "type", &type);
+	if( type && strcmp(type, "symlink") == 0 ) // the fallbacks below would change the target
+		return 0;
 	if( nonea_extract(x, f, file, (void *)&context) == 0 )
 		return 0;
 #endif /* __APPLE__ */

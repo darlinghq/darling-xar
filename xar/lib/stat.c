@@ -248,6 +248,11 @@ static int32_t eacls(xar_t x, xar_file_t f, const char *file) {
 #else /* !__APPLE__ */
 	const char *t;
 	acl_t a;
+	const char *type;
+
+	xar_prop_get(f, "type", &type);
+	if( !type || (strcmp(type, "symlink") == 0) ) // acl_set_file() would change the target
+		return 0;
 
 	xar_prop_get(f, "acl/appleextended", &t);
 	if( t ) {
