@@ -58,16 +58,26 @@ char* xar_safe_dirname(const char* path);
 // This is used to check to see if a given path escapes from
 // the extraction root.
 int xar_path_issane(char* path);
+int xar_path_has_symlink(const char *path, int include_last);
 
 // Returns a string containing the name of the next path component in path_to_advance. 
 // Path to advance also gets moved forward to the start of the next component in the path.
 // The returned string must be released by the caller.
 char* xar_path_nextcomponent(char** path_to_advance);
 
+// Make a lower string
+char* xar_lowercase_string(const char* string);
+
 /*!
  @abstract Returns the optimal io size of the filesystem backing the
  file at the path provided.
  */
 size_t xar_optimal_io_size_at_path(const char *path);
+
+/*!
+@returns 0 if the file name is safe, < 0 if the file name is not safe. If out_filename is supplied a corrected file name is returned. You must free the returned file name
+ */
+int xar_is_safe_filename(const char *in_filename, char** out_filename);
+
 
 #endif /* _XAR_UTIL_H_ */

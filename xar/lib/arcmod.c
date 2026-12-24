@@ -45,6 +45,7 @@
 #include "ext2.h"
 #include "xar.h"
 #include <string.h>
+#include <sys/stat.h>
 
 struct arcmod xar_arcmods[] = {
 	{ xar_stat_archive, xar_stat_extract },      /* must be first */
@@ -92,6 +93,10 @@ int32_t xar_arcmod_archive(xar_t x, xar_file_t f, const char *file, const char *
 int32_t xar_arcmod_extract(xar_t x, xar_file_t f, const char *file, char *buffer, size_t len) {
 	int i;
 	int32_t ret;
+	const char *type = NULL;
+	struct stat sb;
+
+	xar_prop_get(f, "type", &type);
 	for(i = 0; i < (sizeof(xar_arcmods)/sizeof(struct arcmod)); i++) {
 		if( xar_arcmods[i].extract ) {
 			ret = xar_arcmods[i].extract(x, f, file, buffer, len);
@@ -102,6 +107,15 @@ int32_t xar_arcmod_extract(xar_t x, xar_file_t f, const char *file, char *buffer
 			}
 			if( ret > 0 ) {
 				return 0;
+			}
+			// The other modules follow a symlink, so there must be none unless the entry is one.
+			if( i == 0 && file && !(type && strcmp(type, "symlink") == 0) &&
+			    lstat(file, &sb) == 0 && S_ISLNK(sb.st_mode) ) {
+				xar_err_new(x);
+				xar_err_set_file(x, f);
+				xar_err_set_string(x, "Not extracted, the path is a symlink");
+				xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+				return -1;
 			}
 		}
 	}

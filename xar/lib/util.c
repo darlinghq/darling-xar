@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <arpa/inet.h>
@@ -46,6 +47,7 @@
 #include <errno.h>
 #include <time.h>
 #include "config.h"
+#include <ctype.h>
 #ifndef HAVE_ASPRINTF
 #include "asprintf.h"
 #endif
@@ -53,6 +55,66 @@
 #include "archive.h"
 #include "filetree.h"
 
+int xar_is_safe_filename(const char *in_filename, char** out_filename)
+{
+	int result = -1;
+	
+	// Bail for NULL
+	if (in_filename == NULL) {
+		goto exit;
+	}
+
+	// Set walker.
+	size_t slash_count = 0;
+	size_t in_filename_length = strlen(in_filename);
+
+	// Find how many "/" we have.
+	// This doesn't deal with \/ but it's close enough.
+	for (size_t index = 0; index < in_filename_length; ++index)
+	{
+		if (in_filename[index] == '/') {
+			if (slash_count <= PATH_MAX) {
+				++slash_count;
+			} else {
+				fprintf(stderr, "slash_count exceeded PATH_MAX. Filename is invalid.\n");
+				goto exit;
+			}
+		}
+		
+	}
+	
+	// If we didn't find any "/" just return 0.
+	result = (slash_count == 0) ? 0 : -1;
+	
+	// If we don't have a slash or don't have a out, just bail.
+	if (out_filename == NULL) {
+		goto exit;
+	}
+	
+	// Shortcut the rest with strdup in this case.
+	if (slash_count == 0) {
+		*out_filename = strdup(in_filename);
+		goto exit;
+	}
+	
+	
+	// Now do the translation.
+	*out_filename = calloc(in_filename_length+1, 1);
+	
+	for (size_t index = 0; index < in_filename_length; ++index)
+	{
+		if (in_filename[index] == '/') {
+			// Add "_" at this location
+			(*out_filename)[index] = ':';
+		} else {
+			(*out_filename)[index] = in_filename[index];
+		}
+	}
+	
+exit:
+	
+	return result;
+}
 
 // SC: This is function is a exact copy of dirname BUT instead of
 // just using the same buffer over and over again, we allocate one.
@@ -60,9 +122,9 @@
 // result will be correct.
 char *xar_safe_dirname(const char *path)
 {
-	char *dname = malloc(MAXPATHLEN);
-	size_t len;
+	char *dname = malloc(PATH_MAX);
 	const char *endp;
+	size_t len;
 
 	/* Empty or NULL string gets treated as "." */
 	if (path == NULL || *path == '\0') {
@@ -70,13 +132,16 @@ char *xar_safe_dirname(const char *path)
 		dname[1] = '\0';
 		return (dname);
 	}
+
 	/* Strip any trailing slashes */
 	endp = path + strlen(path) - 1;
 	while (endp > path && *endp == '/')
 		endp--;
+
 	/* Find the start of the dir */
 	while (endp > path && *endp != '/')
 		endp--;
+
 	/* Either the dir is "/" or there are no slashes */
 	if (endp == path) {
 		dname[0] = *endp == '/' ? '/' : '.';
@@ -88,13 +153,14 @@ char *xar_safe_dirname(const char *path)
 			endp--;
 		} while (endp > path && *endp == '/');
 	}
+
 	len = endp - path + 1;
 	if (len >= MAXPATHLEN) {
 		errno = ENAMETOOLONG;
 		free(dname);
 		return (NULL);
 	}
-	memcpy(dname, path, len);
+	memmove(dname, path, len);
 	dname[len] = '\0';
 	return (dname);
 }
@@ -131,6 +197,38 @@ uint32_t xar_swap32(uint32_t num) {
 	return ret;
 }
 
+char *xar_get_safe_path(xar_file_t f)
+{
+	char *ret = NULL, *tmp;
+	const char *unsafe_parent_name;
+	xar_file_t i;
+
+	xar_prop_get(f, "name", &unsafe_parent_name);
+	if( unsafe_parent_name == NULL ) {
+		return NULL;
+	}
+	
+	// strdup the parent name into ret if safe.
+	xar_is_safe_filename(unsafe_parent_name, &ret);
+	
+	for(i = XAR_FILE(f)->parent; i; i = XAR_FILE(i)->parent) {
+		const char *unsafe_name;
+		char* name = NULL;
+		
+		xar_prop_get(i, "name", &unsafe_name);
+		if (unsafe_name) {
+			xar_is_safe_filename(unsafe_name, &name);
+			
+			tmp = ret;
+			asprintf(&ret, "%s/%s", name, tmp);
+			free(tmp);
+			free(name);
+		}
+	}
+
+	return ret;
+}
+
 /* xar_get_path
  * Summary: returns the archive path of the file f.
  * Caller needs to free the return value.
@@ -148,14 +246,19 @@ char *xar_get_path(xar_file_t f) {
 	ret = strdup(name);
 	for(i = XAR_FILE(f)->parent; i; i = XAR_FILE(i)->parent) {
 		const char *name;
-	       	xar_prop_get(i, "name", &name);
-		tmp = ret;
-		asprintf(&ret, "%s/%s", name, tmp);
-		free(tmp);
+			xar_prop_get(i, "name", &name);
+		if (name != NULL) {
+			tmp = ret;
+			asprintf(&ret, "%s/%s", name, tmp);
+			free(tmp);
+		} else {
+			return NULL;
+		}
 	}
 
 	return ret;
 }
+
 
 off_t xar_get_heap_offset(xar_t x) {
 	return XAR(x)->toc_count + sizeof(xar_header_t);
@@ -285,13 +388,9 @@ char* xar_path_nextcomponent(char** path_to_advance) {
 	if (**path_to_advance == '\0') // If we're trying to look at the end of the path, punt
 		return NULL;
 		
-	for (; **path_to_advance && (**path_to_advance != '/'); ++(*path_to_advance), ++component_length) {
-		if (**path_to_advance == '\\') {	// Escape ignores next char
-			++(*path_to_advance);
-			++component_length;
-			continue;
-		}
-	}
+	// A backslash is an ordinary character in a file name, it does not escape a '/'.
+	for (; **path_to_advance && (**path_to_advance != '/'); ++(*path_to_advance), ++component_length)
+		;
 	
 	if (**path_to_advance == '/') {
 		++(*path_to_advance);
@@ -303,6 +402,21 @@ char* xar_path_nextcomponent(char** path_to_advance) {
 	out_component[component_length-1] = 0;
 	
 	return out_component;
+}
+
+char* xar_lowercase_string(const char* string)
+{
+	if (string == NULL)
+		return NULL;
+	
+	size_t string_length = strlen(string)+1;
+	char* result = calloc(string_length, 1);
+	
+	for (size_t index = 0; index < string_length; ++index) {
+		result[index] = tolower(string[index]);
+	}
+	
+	return result;
 }
 		
 
@@ -340,6 +454,27 @@ int xar_path_issane(char* path) {
 	return 1;
 }
 
+// Is a directory in path a symlink? With include_last the last component counts too.
+int xar_path_has_symlink(const char *path, int include_last) {
+	struct stat sb;
+	int found = 0;
+	char *copy = strdup(path);
+	char *slash = copy;
+
+	if (copy == NULL)
+		return 1;
+
+	while (!found && (slash = strchr(slash, '/')) != NULL) {
+		*slash = '\0';
+		found = lstat(copy, &sb) == 0 && S_ISLNK(sb.st_mode);
+		*slash++ = '/';
+	}
+	if (!found && include_last)
+		found = lstat(copy, &sb) == 0 && S_ISLNK(sb.st_mode);
+
+	free(copy);
+	return found;
+}
 
 #ifndef HAVE_STRMODE
 #include "strmode.h"

@@ -641,7 +641,7 @@ static int32_t underbar_extract(xar_t x, xar_file_t f, const char* file, void *c
 	free(tmp2);
 	free(dname);
 
-	DARWINATTR_CONTEXT(context)->fd = open(underbarname, O_RDWR | O_CREAT | O_TRUNC, 0);
+	DARWINATTR_CONTEXT(context)->fd = open(underbarname, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW, 0);
 	if( DARWINATTR_CONTEXT(context)->fd < 0 )
 		return -1;
 
@@ -757,7 +757,7 @@ static int32_t stragglers_extract(xar_t x, xar_file_t f, const char* file, void 
 			memset(&attrs, 0, sizeof(attrs));
 			attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
 			attrs.commonattr = ATTR_CMN_CRTIME;
-			setattrlist(file, &attrs, &ts, sizeof(ts), 0);
+			setattrlist(file, &attrs, &ts, sizeof(ts), FSOPT_NOFOLLOW);
 		}
 	}
 
@@ -807,6 +807,10 @@ int32_t xar_darwinattr_extract(xar_t x, xar_file_t f, const char* file, char *bu
 	if( ea_extract(x, f, file, (void *)&context) == 0 )
 		return 0;
 #endif
+	const char *type = NULL;
+	xar_prop_get(f, "type", &type);
+	if( type && strcmp(type, "symlink") == 0 ) // the fallbacks below would change the target
+		return 0;
 	if( nonea_extract(x, f, file, (void *)&context) == 0 )
 		return 0;
 #endif /* __APPLE__ */
