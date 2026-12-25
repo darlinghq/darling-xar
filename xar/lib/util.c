@@ -157,6 +157,50 @@ char *xar_get_path(xar_file_t f) {
 	return ret;
 }
 
+/* xar_get_safe_path
+ * Summary: as xar_get_path(), but a "/" within a name is replaced by ":", so
+ * that a name cannot add path components (observed on macOS 26.7.3 with
+ * crafted archives). The names "." and "..", which would still change
+ * directory, give NULL. Caller needs to free the return value.
+ */
+char *xar_get_safe_path(xar_file_t f) {
+	char *ret = NULL;
+	xar_file_t i;
+
+	for(i = f; i; i = XAR_FILE(i)->parent) {
+		const char *name = NULL;
+		char *part, *c, *joined;
+
+		xar_prop_get(i, "name", &name);
+		if( name == NULL || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ) {
+			free(ret);
+			return NULL;
+		}
+		part = strdup(name);
+		if( part == NULL ) {
+			free(ret);
+			return NULL;
+		}
+		for(c = part; *c; c++) {
+			if( *c == '/' )
+				*c = ':';
+		}
+		if( ret == NULL ) {
+			ret = part;
+			continue;
+		}
+		if( asprintf(&joined, "%s/%s", part, ret) < 0 )
+			joined = NULL;
+		free(part);
+		free(ret);
+		ret = joined;
+		if( ret == NULL )
+			return NULL;
+	}
+
+	return ret;
+}
+
 off_t xar_get_heap_offset(xar_t x) {
 	return XAR(x)->toc_count + sizeof(xar_header_t);
 }

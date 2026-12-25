@@ -46,6 +46,7 @@
 uint64_t xar_ntoh64(uint64_t num);
 uint32_t xar_swap32(uint32_t num);
 char *xar_get_path(xar_file_t f);
+char *xar_get_safe_path(xar_file_t f);
 off_t	xar_get_heap_offset(xar_t x);
 ssize_t xar_read_fd(int fd, void * buffer, size_t nbyte);
 ssize_t xar_pread_fd(int fd, void * buffer, size_t nbyte, off_t offset);

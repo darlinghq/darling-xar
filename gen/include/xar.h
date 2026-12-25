@@ -258,6 +258,7 @@ int32_t xar_err_callback(xar_t x, int32_t sev, int32_t err);
 
 void xar_serialize(xar_t x, const char *file);
 char *xar_get_path(xar_file_t f);
+char *xar_get_safe_path(xar_file_t f);
 off_t	xar_get_heap_offset(xar_t x);
 uint64_t xar_ntoh64(uint64_t num);
 
