@@ -1575,9 +1575,18 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 	struct stat sb;
 	char *tmp1, *dname;
 	xar_file_t tmpf;
-	uint32_t result = -1;
-	
-	if( (strstr(XAR_FILE(f)->fspath, "/") != NULL) && (stat(XAR_FILE(f)->fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
+	int32_t result = -1;
+	char *safe_path = xar_get_safe_path(f);
+
+	if (!safe_path) {
+		xar_err_new(x);
+		xar_err_set_file(x, f);
+		xar_err_set_string(x, "Not extracted, a name in the path is not allowed");
+		xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+		return -1;
+	}
+
+	if( (XAR_FILE(f)->fspath != NULL) && (strstr(XAR_FILE(f)->fspath, "/") != NULL) && (stat(XAR_FILE(f)->fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
 		tmp1 = strdup(XAR_FILE(f)->fspath);
 		dname = xar_safe_dirname(tmp1);
 		tmpf = xar_file_find(XAR(x)->files, dname);
@@ -1586,34 +1595,33 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 		if( !tmpf ) {
 			xar_err_set_string(x, "Unable to find file");
 			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+			free(safe_path);
 			return -1;
 		}
 		
 		XAR_FILE(f)->parent_extracted++;
 		result = xar_extract(x, tmpf);
 		
-		if (result < 0)
-			return result;
-			
-	}
-	
-	char* safe_path = xar_get_safe_path(f);
-	if (safe_path) {
-		// Do not write through a symlink, the archive may have created it.
-		const char *type = NULL;
-		xar_prop_get(f, "type", &type);
-		if (xar_path_has_symlink(safe_path, type && strcmp(type, "directory") == 0)) {
-			xar_err_new(x);
-			xar_err_set_file(x, f);
-			xar_err_set_string(x, "Not extracted, a directory in the path is a symlink");
-			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+		if (result < 0) {
 			free(safe_path);
-			return -1;
+			return result;
 		}
-		result = xar_extract_tofile(x, f, safe_path);
-		free(safe_path);
 	}
-	
+
+	// Do not write through a symlink, the archive may have created it.
+	const char *type = NULL;
+	xar_prop_get(f, "type", &type);
+	if (xar_path_has_symlink(safe_path, type && strcmp(type, "directory") == 0)) {
+		xar_err_new(x);
+		xar_err_set_file(x, f);
+		xar_err_set_string(x, "Not extracted, a directory in the path is a symlink");
+		xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+		free(safe_path);
+		return -1;
+	}
+	result = xar_extract_tofile(x, f, safe_path);
+	free(safe_path);
+
 	return result;
 }
 

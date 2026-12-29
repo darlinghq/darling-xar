@@ -231,7 +231,8 @@ char *xar_get_path(xar_file_t f) {
  * Summary: as xar_get_path(), but a "/" within a name is replaced by ":", so
  * that a name cannot add path components (observed on macOS 26.7.3 with
  * crafted archives). The names "." and "..", which would still change
- * directory, give NULL. Caller needs to free the return value.
+ * directory, and an empty name, which would make the path absolute, give NULL.
+ * Caller needs to free the return value.
  */
 char *xar_get_safe_path(xar_file_t f) {
 	char *ret = NULL;
@@ -242,7 +243,7 @@ char *xar_get_safe_path(xar_file_t f) {
 		char *part, *c, *joined;
 
 		xar_prop_get(i, "name", &name);
-		if( name == NULL || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ) {
+		if( name == NULL || *name == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ) {
 			free(ret);
 			return NULL;
 		}
