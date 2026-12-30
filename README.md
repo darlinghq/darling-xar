@@ -2,7 +2,7 @@
 
 ## Upstream URL
 
-https://github.com/apple-oss-distributions/xar/tree/xar-452
+https://github.com/apple-oss-distributions/xar/tree/xar-503
 
 ## Updating Source
 
