@@ -79,6 +79,7 @@ struct __xar_t {
 	off_t heap_offset;      /* current offset within the heap */
 	off_t heap_len;         /* current length of the heap */
 	xar_header_t header;    /* header of the xar archive */
+	size_t header_size;     /* how long the header says it is; the toc follows */
 	void *readbuf;          /* buffer for reading/writing compressed toc */
 	size_t readbuf_len;     /* length of readbuf */
 	size_t offset;          /* offset into readbuf for keeping track
