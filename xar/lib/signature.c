@@ -43,6 +43,7 @@
 #include "archive.h"
 #include "b64.h"
 #include "signature.h"
+#include "util.h"
 
 struct _signature_copy_context{
 	void *buffer;
@@ -213,10 +214,11 @@ xar_signature_t xar_signature_next(xar_signature_t s)
 
 int32_t _xar_signature_read_from_heap(xar_t x ,off_t offset,size_t length,uint8_t *data)
 {
-	off_t seek_off = XAR(x)->toc_count + sizeof(xar_header_t) + offset;
-	int r = 0;
+	off_t seek_off = xar_get_heap_offset(x) + offset;
+	ssize_t r = 0;
 	
-	r = lseek(XAR(x)->fd, seek_off, SEEK_SET);
+	if( -1 == lseek(XAR(x)->fd, seek_off, SEEK_SET) )
+		r = -1;
 	
 	/* can't seek to the proper location */
 	if( -1 == r ){
@@ -226,7 +228,7 @@ int32_t _xar_signature_read_from_heap(xar_t x ,off_t offset,size_t length,uint8_
 		return -1;
 	}
 		
-	r = read(XAR(x)->fd,data,length);
+	r = xar_read_fd(XAR(x)->fd,data,length);
 	
 	if( r != length ){
 		xar_err_new(x);
@@ -238,64 +240,65 @@ int32_t _xar_signature_read_from_heap(xar_t x ,off_t offset,size_t length,uint8_
 	return 0;
 }
 
-/* This method retrieves the signed data for this segment as well as the data the signed data is signing */
+/* This method retrieves the signed data for this segment as well as the data the signed data is signing.
+   Every out value can be left out.  The data that are signed, the checksum of the table of contents, are read from the
+   archive again.  xar_open() has read them from the same place and compared them, but the file may have changed since:
+   see the comment in xar.h. */
 uint8_t xar_signature_copy_signed_data(xar_signature_t sig, uint8_t **data, uint32_t *length, uint8_t **signed_data, uint32_t *signed_length, off_t *signed_offset)
 {
-	uint64_t offset = 0;
+	uint8_t *checksum = NULL;
 	xar_t x = NULL;
 	const char	*value;
-	
-	// xar 1.6 fails this method if any of data, length, signed_data, signed_length are NULL
-	// within OS X we use this method to get combinations of signature, signed data, or signed_offset,
-	// so this method checks and sets these out values independently
 	
 	if( !sig )
 		return -1;
 	
 	x = XAR_SIGNATURE(sig)->x;
 	
-	
 	/* Get the checksum, to be used for signing.  If we support multiple checksums
 		in the future, all checksums should be retrieved						*/
 	if(length) {
-		if(0 == xar_prop_get_expect_notnull( XAR_FILE(x) , "checksum/size", &value)){
-			*length  = strtoull( value, (char **)NULL, 10);
-		}
+		uint64_t size = 0, offset = 0;
 
-		if(0 == xar_prop_get_expect_notnull( XAR_FILE(x) , "checksum/offset", &value)){
-			offset  = strtoull( value, (char **)NULL, 10);
-		}
+		if( xar_prop_get_expect_notnull( XAR_FILE(x) , "checksum/size", &value) != 0 || xar_parse_number(value, UINT32_MAX, &size) != 0 )
+			return -1;
+		if( xar_prop_get_expect_notnull( XAR_FILE(x) , "checksum/offset", &value) != 0
+				|| xar_parse_number(value, XAR_MAX_OFFSET, &offset) != 0 )
+			return -1;
+		*length = size;
 	
 		if(data) {
-			*data = malloc(sizeof(char)*(*length));
+			checksum = malloc(size);
 
-			// This function will either read all of length or return -1. Check and bubble up.
-			if (_xar_signature_read_from_heap(x, offset, *length, *data) != 0)
+			// This function will either read all of size or return -1. Check and bubble up.
+			if( !checksum || _xar_signature_read_from_heap(x, offset, size, checksum) != 0 ) {
+				free(checksum);
 				return -1;
+			}
 		}
 	}
 	
-	/* read signature data */
-	offset  = XAR_SIGNATURE(sig)->offset;
-	
-	// This parameter is an Apple edit
-	// This out value is ignored OS X in SL, but this method prototype is included in the 10.5 SDK
 	if( signed_offset )
-		*signed_offset = offset;
+		*signed_offset = XAR_SIGNATURE(sig)->offset;
 	
+	/* read signature data */
 	if(signed_length) {
-		
 		*signed_length  = XAR_SIGNATURE(sig)->len;
 		
 		if(signed_data) {
-			*signed_data = malloc(sizeof(char)*(*signed_length));
+			uint8_t *signature = malloc(XAR_SIGNATURE(sig)->len);
 	
-			// This function will either read all of length or return -1. Check and bubble up.
-			if (_xar_signature_read_from_heap(x, offset, *signed_length, *signed_data) != 0)
+			if( !signature || _xar_signature_read_from_heap(x, XAR_SIGNATURE(sig)->offset, XAR_SIGNATURE(sig)->len, signature) != 0 ) {
+				free(signature);
+				free(checksum);
 				return -1;
+			}
+			*signed_data = signature;
 		}
 	}
-				
+	
+	if( checksum )
+		*data = checksum;
 	return 0;
 }
 
@@ -309,6 +312,7 @@ xar_signature_t xar_signature_unserialize(xar_t x, xmlTextReaderPtr reader)
 	const xmlChar *name = NULL;
 	int type;
 	size_t outputLength = 0;
+	uint64_t number = 0;
 	
 	ret = malloc(sizeof(struct __xar_signature_t));
 	
@@ -360,7 +364,11 @@ xar_signature_t xar_signature_unserialize(xar_t x, xmlTextReaderPtr reader)
 					if( type == XML_READER_TYPE_TEXT ) {
 						
 						value = xmlTextReaderConstValue(reader);				
-						ret->len = strtoull( (const char *)value, (char **)NULL, 10);
+						if( xar_parse_number((const char *)value, INT32_MAX, &number) != 0 ) {
+							xar_signature_remove(ret);
+							return NULL;
+						}
+						ret->len = number;
 						value = NULL; /* We don't want to accidentally release this const. */	
 					}else if( type == XML_READER_TYPE_END_ELEMENT ) {
 						break;
@@ -372,7 +380,11 @@ xar_signature_t xar_signature_unserialize(xar_t x, xmlTextReaderPtr reader)
 					if( type == XML_READER_TYPE_TEXT ) {
 						
 						value = xmlTextReaderConstValue(reader);				
-						ret->offset = strtoull( (const char *)value, (char **)NULL, 10);
+						if( xar_parse_number((const char *)value, XAR_MAX_OFFSET, &number) != 0 ) {
+							xar_signature_remove(ret);
+							return NULL;
+						}
+						ret->offset = number;
 						value = NULL; /* We don't want to accidentally release this const. */
 					}else if( type == XML_READER_TYPE_END_ELEMENT ) {
 						break;

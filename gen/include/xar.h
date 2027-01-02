@@ -237,6 +237,9 @@ int32_t xar_signature_add_x509certificate(xar_signature_t sig, const uint8_t *ce
 int32_t xar_signature_get_x509certificate_count(xar_signature_t sig);
 int32_t xar_signature_get_x509certificate_data(xar_signature_t sig, int32_t index, const uint8_t **cert_data, uint32_t *cert_len);
 
+/* The data are the checksum of the table of contents, signed_data is the signature over it; the caller frees both.
+ * The checksum comes from the file, which may have changed since xar_open() verified it. Before trusting a signature,
+ * compare it with xar_get_toc_checksum(), the checksum of the table of contents that is in use. */
 uint8_t xar_signature_copy_signed_data(xar_signature_t sig, uint8_t **data, uint32_t *length, uint8_t **signed_data, uint32_t *signed_length, off_t *signed_offset);
 
 /* Helper functions - caller must free returned memory */
