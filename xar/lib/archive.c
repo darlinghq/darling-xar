@@ -718,6 +718,12 @@ int xar_close(xar_t x) {
 			r = read(fd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
+			if( r < 0 ) {
+				xar_err_new(x);
+				xar_err_set_string(x, "Error closing xar archive");
+				retval = -1;
+				goto CLOSEEND;
+			}
 			if( r == 0 )
 				break;
 	
@@ -795,6 +801,12 @@ int xar_close(xar_t x) {
 			r = read(tocfd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
+			if( r < 0 ) {
+				xar_err_new(x);
+				xar_err_set_string(x, "Error closing xar archive");
+				retval = -1;
+				goto CLOSEEND;
+			}
 			if( r == 0 )
 				break;
 
