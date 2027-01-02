@@ -1573,8 +1573,6 @@ int32_t xar_extract_tostream_end(xar_stream *stream) {
  */
 int32_t xar_extract(xar_t x, xar_file_t f) {
 	struct stat sb;
-	char *tmp1, *dname;
-	xar_file_t tmpf;
 	int32_t result = -1;
 	char *safe_path = xar_get_safe_path(f);
 
@@ -1586,21 +1584,10 @@ int32_t xar_extract(xar_t x, xar_file_t f) {
 		return -1;
 	}
 
-	if( (XAR_FILE(f)->fspath != NULL) && (strstr(XAR_FILE(f)->fspath, "/") != NULL) && (stat(XAR_FILE(f)->fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
-		tmp1 = strdup(XAR_FILE(f)->fspath);
-		dname = xar_safe_dirname(tmp1);
-		tmpf = xar_file_find(XAR(x)->files, dname);
-		free(dname);
-		free(tmp1);
-		if( !tmpf ) {
-			xar_err_set_string(x, "Unable to find file");
-			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
-			free(safe_path);
-			return -1;
-		}
-		
+	// The parent has to be found and named as in safe_path, which fspath and its dirname are not when a name contains "/".
+	if( XAR_FILE(f)->parent && (stat(safe_path, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
 		XAR_FILE(f)->parent_extracted++;
-		result = xar_extract(x, tmpf);
+		result = xar_extract(x, XAR_FILE(f)->parent);
 		
 		if (result < 0) {
 			free(safe_path);
