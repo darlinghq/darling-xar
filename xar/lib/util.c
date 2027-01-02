@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <arpa/inet.h>
@@ -230,7 +231,8 @@ char *xar_get_path(xar_file_t f) {
  * Summary: as xar_get_path(), but a "/" within a name is replaced by ":", so
  * that a name cannot add path components (observed on macOS 26.7.3 with
  * crafted archives). The names "." and "..", which would still change
- * directory, give NULL. Caller needs to free the return value.
+ * directory, and an empty name, which would make the path absolute, give NULL.
+ * Caller needs to free the return value.
  */
 char *xar_get_safe_path(xar_file_t f) {
 	char *ret = NULL;
@@ -241,7 +243,7 @@ char *xar_get_safe_path(xar_file_t f) {
 		char *part, *c, *joined;
 
 		xar_prop_get(i, "name", &name);
-		if( name == NULL || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ) {
+		if( name == NULL || *name == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ) {
 			free(ret);
 			return NULL;
 		}
@@ -429,13 +431,9 @@ char* xar_path_nextcomponent(char** path_to_advance) {
 	if (**path_to_advance == '\0') // If we're trying to look at the end of the path, punt
 		return NULL;
 		
-	for (; **path_to_advance && (**path_to_advance != '/'); ++(*path_to_advance), ++component_length) {
-		if (**path_to_advance == '\\') {	// Escape ignores next char
-			++(*path_to_advance);
-			++component_length;
-			continue;
-		}
-	}
+	// A backslash is an ordinary character in a file name, it does not escape a '/'.
+	for (; **path_to_advance && (**path_to_advance != '/'); ++(*path_to_advance), ++component_length)
+		;
 	
 	if (**path_to_advance == '/') {
 		++(*path_to_advance);
@@ -499,6 +497,27 @@ int xar_path_issane(char* path) {
 	return 1;
 }
 
+// Is a directory in path a symlink? With include_last the last component counts too.
+int xar_path_has_symlink(const char *path, int include_last) {
+	struct stat sb;
+	int found = 0;
+	char *copy = strdup(path);
+	char *slash = copy;
+
+	if (copy == NULL)
+		return 1;
+
+	while (!found && (slash = strchr(slash, '/')) != NULL) {
+		*slash = '\0';
+		found = lstat(copy, &sb) == 0 && S_ISLNK(sb.st_mode);
+		*slash++ = '/';
+	}
+	if (!found && include_last)
+		found = lstat(copy, &sb) == 0 && S_ISLNK(sb.st_mode);
+
+	free(copy);
+	return found;
+}
 
 #ifndef HAVE_STRMODE
 #include "strmode.h"

@@ -248,6 +248,11 @@ static int32_t eacls(xar_t x, xar_file_t f, const char *file) {
 #else /* !__APPLE__ */
 	const char *t;
 	acl_t a;
+	const char *type;
+
+	xar_prop_get(f, "type", &type);
+	if( !type || (strcmp(type, "symlink") == 0) ) // acl_set_file() would change the target
+		return 0;
 
 	xar_prop_get(f, "acl/appleextended", &t);
 	if( t ) {
@@ -338,8 +343,13 @@ int32_t xar_flags_extract(xar_t x, xar_file_t f, const char *file, char *buffer,
 #ifdef HAVE_CHFLAGS
 	char *tmp;
 	u_int flags = 0;
+	const char *type = NULL;
 
 	if( xar_prop_get(f, XAR_FLAG_FORK, NULL) )
+		return 0;
+
+	xar_prop_get(f, "type", &type);
+	if( type && strcmp(type, "symlink") == 0 ) // chflags() would change the target
 		return 0;
 
 #ifdef UF_NODUMP
@@ -685,7 +695,8 @@ int32_t xar_set_perm(xar_t x, xar_file_t f, const char *file, char *buffer, size
 	} else {
 		tv[MTIME].tv_sec = time(NULL);
 	}
-	utimes(file, tv);
+	if( !opt || strcmp(opt, "symlink") != 0 ) // utimes() would change the target
+		utimes(file, tv);
 
 	return 0;
 }
@@ -758,9 +769,18 @@ int32_t xar_stat_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 			return -1;
 		}
 
+		// Link only to what was extracted for the original: not through a symlink, which may lead out of the
+		// extraction directory, and not by fspath, which differs when a name contains "/". Without it, this
+		// one gets a file and the data.
+		char *original = xar_get_safe_path(tmpf);
+		int linkable = original && !xar_path_has_symlink(original, 1);
+
 		unlink(file);
-		if( link(XAR_FILE(tmpf)->fspath, file) != 0 ) {
-			if( errno == ENOENT ) {
+		ret = linkable ? link(original, file) : -1;
+		int link_error = linkable ? errno : ENOENT;
+		free(original);
+		if( ret != 0 ) {
+			if( link_error == ENOENT ) {
 				xar_iter_t i;
 				const char *ptr;
 				i = xar_iter_new();
@@ -784,7 +804,7 @@ int32_t xar_stat_extract(xar_t x, xar_file_t f, const char *file, char *buffer, 
 				}
 				xar_iter_free(i);
 				xar_attr_set(f, "type", "link", "original");
-				return 0;
+				goto CREATEFILE;
 			} else {
 				xar_err_new(x);
 				xar_err_set_file(x, f);

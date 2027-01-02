@@ -718,6 +718,12 @@ int xar_close(xar_t x) {
 			r = read(fd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
+			if( r < 0 ) {
+				xar_err_new(x);
+				xar_err_set_string(x, "Error closing xar archive");
+				retval = -1;
+				goto CLOSEEND;
+			}
 			if( r == 0 )
 				break;
 	
@@ -795,6 +801,12 @@ int xar_close(xar_t x) {
 			r = read(tocfd, rbuf, rsize);
 			if( (r < 0) && (errno == EINTR) )
 				continue;
+			if( r < 0 ) {
+				xar_err_new(x);
+				xar_err_set_string(x, "Error closing xar archive");
+				retval = -1;
+				goto CLOSEEND;
+			}
 			if( r == 0 )
 				break;
 
@@ -1573,36 +1585,42 @@ int32_t xar_extract_tostream_end(xar_stream *stream) {
  */
 int32_t xar_extract(xar_t x, xar_file_t f) {
 	struct stat sb;
-	char *tmp1, *dname;
-	xar_file_t tmpf;
-	uint32_t result = -1;
-	
-	if( (strstr(XAR_FILE(f)->fspath, "/") != NULL) && (stat(XAR_FILE(f)->fspath, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
-		tmp1 = strdup(XAR_FILE(f)->fspath);
-		dname = xar_safe_dirname(tmp1);
-		tmpf = xar_file_find(XAR(x)->files, dname);
-		free(dname);
-		free(tmp1);
-		if( !tmpf ) {
-			xar_err_set_string(x, "Unable to find file");
-			xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
-			return -1;
-		}
-		
+	int32_t result = -1;
+	char *safe_path = xar_get_safe_path(f);
+
+	if (!safe_path) {
+		xar_err_new(x);
+		xar_err_set_file(x, f);
+		xar_err_set_string(x, "Not extracted, a name in the path is not allowed");
+		xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
+		return -1;
+	}
+
+	// The parent has to be found and named as in safe_path, which fspath and its dirname are not when a name contains "/".
+	if( XAR_FILE(f)->parent && (stat(safe_path, &sb)) && (XAR_FILE(f)->parent_extracted == 0) ) {
 		XAR_FILE(f)->parent_extracted++;
-		result = xar_extract(x, tmpf);
+		result = xar_extract(x, XAR_FILE(f)->parent);
 		
-		if (result < 0)
+		if (result < 0) {
+			free(safe_path);
 			return result;
-			
+		}
 	}
-	
-	char* safe_path = xar_get_safe_path(f);
-	if (safe_path) {
-		result = xar_extract_tofile(x, f, safe_path);
+
+	// Do not write through a symlink, the archive may have created it.
+	const char *type = NULL;
+	xar_prop_get(f, "type", &type);
+	if (xar_path_has_symlink(safe_path, type && strcmp(type, "directory") == 0)) {
+		xar_err_new(x);
+		xar_err_set_file(x, f);
+		xar_err_set_string(x, "Not extracted, a directory in the path is a symlink");
+		xar_err_callback(x, XAR_SEVERITY_NONFATAL, XAR_ERR_ARCHIVE_EXTRACTION);
 		free(safe_path);
+		return -1;
 	}
-	
+	result = xar_extract_tofile(x, f, safe_path);
+	free(safe_path);
+
 	return result;
 }
 
