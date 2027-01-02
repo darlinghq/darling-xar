@@ -1167,7 +1167,7 @@ xar_file_t xar_file_next(xar_iter_t i) {
 			asprintf(&XAR_ITER(i)->path, "%s/%s", tmp, name);
 			free(tmp);
 		} else
-			XAR_ITER(i)->path = strdup(name);
+			XAR_ITER(i)->path = strdup(name ? name : "");
 		XAR_ITER(i)->iter = f = XAR_FILE(f)->children;
 		goto FSUCCESS;
 	}
