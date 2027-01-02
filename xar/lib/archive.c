@@ -88,6 +88,7 @@
 #endif
 
 static int32_t xar_unserialize(xar_t x);
+static int32_t xar_finish_toc(xar_t x);
 void xar_serialize(xar_t x, const char *file);
 
 
@@ -113,6 +114,7 @@ static xar_t xar_new() {
 	}
 	XAR(ret)->fd = -1;
 	XAR(ret)->offset = 0;
+	XAR(ret)->header_size = sizeof(xar_header_t);
 
 	XAR(ret)->zs.zalloc = Z_NULL;
 	XAR(ret)->zs.zfree = Z_NULL;
@@ -176,20 +178,21 @@ static int32_t xar_parse_header(xar_t x) {
 	size_to_read = sizeof(XAR(x)->header.size)-off;
 	r = xar_read_fd(XAR(x)->fd, (char *)&XAR(x)->header.size+off, size_to_read);
 	if ( r == -1 || size_to_read != r )
-		return r;
+		return -1;
 
 	XAR(x)->header.size = ntohs(XAR(x)->header.size);
 
-	if( XAR(x)->header.size > sizeof(xar_header_t) )
-		sz2read = sizeof(xar_header_t);
-	else
-		sz2read = XAR(x)->header.size;
+	/* The fields read below are part of every header */
+	if( XAR(x)->header.size < sizeof(xar_header_t) )
+		return -1;
+	XAR(x)->header_size = XAR(x)->header.size;
+	sz2read = sizeof(xar_header_t);
 
 	off = sizeof(XAR(x)->header.magic) + sizeof(XAR(x)->header.size);
 	size_to_read = sizeof(xar_header_t)-off;
 	r = xar_read_fd(XAR(x)->fd, ((char *)&XAR(x)->header)+off, size_to_read);
 	if ( r == -1 || size_to_read != r)
-		return r;
+		return -1;
 
 	XAR(x)->header.version = ntohs(XAR(x)->header.version);
 	XAR(x)->header.toc_length_compressed = xar_ntoh64(XAR(x)->header.toc_length_compressed);
@@ -316,7 +319,7 @@ _xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest
 		};
 
 		// deserialize the TOC
-		if( xar_unserialize(ret) != 0 ) {
+		if( xar_unserialize(ret) != 0 || xar_finish_toc(ret) != 0 ) {
 			xar_close(ret);
 			return NULL;
 		}
@@ -384,9 +387,7 @@ _xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest
 		if( xar_prop_get( XAR_FILE(ret) , "checksum/offset", &value) == 0 ) {
 			
 			if (value) {
-				errno = 0;
-				offset = strtoull( value, (char **)NULL, 10);
-				if( errno != 0 ) {
+				if( xar_parse_number(value, XAR_MAX_OFFSET, &offset) != 0 ) {
 					fprintf(stderr, "checksum/offset missing or invalid!\n");
 					xar_close(ret);
 					return NULL;
@@ -411,9 +412,7 @@ _xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest
 		if( xar_prop_get( XAR_FILE(ret) , "checksum/size", &value) == 0 ) {
 			
 			if (value) {
-				errno = 0;
-				length = strtoull( value, (char **)NULL, 10);
-				if( errno != 0 ) {
+				if( xar_parse_number(value, UINT32_MAX, &length) != 0 ) {
 					fprintf(stderr, "checksum/size missing or invalid!\n");
 					xar_close(ret);
 					return NULL;
@@ -455,6 +454,7 @@ _xar_open_digest_verify_impl(xar_t xar, int32_t flags, void *expected_toc_digest
 		
 		if (r < 0 || r != tlen) {
 			free(toccksum);
+			free(cval);
 			xar_close(ret);
 			return NULL;
 		}
@@ -1662,10 +1662,10 @@ static int toc_read_callback(void *context, char *buffer, int len) {
 		}
 		else {
 			read_size = XAR(x)->readbuf_len;
-			ret = read(XAR(x)->fd, XAR(x)->readbuf, read_size);
+			ret = xar_read_fd(XAR(x)->fd, XAR(x)->readbuf, read_size);
 		}
 		if ( ret == -1 ||  read_size != ret)
-			return ret;
+			return -1;
 		
 		if ( XAR(x)->toc_hash_ctx )
 			xar_hash_update(XAR(x)->toc_hash_ctx, XAR(x)->readbuf, ret);
@@ -1688,6 +1688,29 @@ static int toc_read_callback(void *context, char *buffer, int len) {
 	XAR(x)->offset = XAR(x)->readbuf_len - XAR(x)->zs.avail_in;
 
 	return len - XAR(x)->zs.avail_out;
+}
+
+/* xar_finish_toc
+ * x: archive whose toc has been unserialized
+ * Returns: 0 on success, -1 if the file ends inside the toc
+ * Summary: The XML can end before the number of bytes the header gives for the
+ * compressed toc.  The heap starts after all of them, and they all belong to
+ * the checksum.
+ */
+static int32_t xar_finish_toc(xar_t x) {
+	char buffer[4096];
+
+	while( XAR(x)->toc_count < XAR(x)->header.toc_length_compressed ) {
+		uint64_t left = XAR(x)->header.toc_length_compressed - XAR(x)->toc_count;
+		size_t size = left < sizeof(buffer) ? left : sizeof(buffer);
+
+		if( xar_read_fd(XAR(x)->fd, buffer, size) != size )
+			return -1;
+		if( XAR(x)->toc_hash_ctx )
+			xar_hash_update(XAR(x)->toc_hash_ctx, buffer, size);
+		XAR(x)->toc_count += size;
+	}
+	return 0;
 }
 
 /* close_callback
@@ -1788,9 +1811,13 @@ static int32_t xar_unserialize(xar_t x) {
 									return -1;
 								}
 								
-								if( XAR(x)->signatures )
-									XAR_SIGNATURE(XAR(x)->signatures)->next = XAR_SIGNATURE(sig);
-								else
+								/* At the end, to keep the ones in between */
+								if( XAR(x)->signatures ) {
+									struct __xar_signature_t *last = XAR_SIGNATURE(XAR(x)->signatures);
+									while( last->next )
+										last = last->next;
+									last->next = XAR_SIGNATURE(sig);
+								} else
 									XAR(x)->signatures = sig;
 									
 							} else {

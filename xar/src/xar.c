@@ -670,7 +670,7 @@ static int dump_toc_chksum(const char *filename)
 		exit(1);
 	}
 	
-	uint32_t dataToSignOffset = xar_get_heap_offset(x);
+	off_t dataToSignOffset = xar_get_heap_offset(x);
 	dataToSignOffset += strtoull(value, (char **)NULL, 10);
 	if( 0 != xar_prop_get_expect_notnull((xar_file_t)x, "checksum/size" ,&value) ) {
 		fprintf(stderr, "Could not locate checksum/size in archive.\n");
@@ -686,7 +686,7 @@ static int dump_toc_chksum(const char *filename)
 		fprintf(stderr, "Could not open %s for reading data to sign!\n", filename);
 		exit(1);
 	}
-	fseek(file, dataToSignOffset, SEEK_SET);
+	fseeko(file, dataToSignOffset, SEEK_SET);
 	unsigned char *buffer = malloc(dataToSignSize);
 	int i = fread(buffer, dataToSignSize, 1, file);
 	if (i != 1) {

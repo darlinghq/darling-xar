@@ -273,7 +273,38 @@ char *xar_get_safe_path(xar_file_t f) {
 }
 
 off_t xar_get_heap_offset(xar_t x) {
-	return XAR(x)->toc_count + sizeof(xar_header_t);
+	return XAR(x)->toc_count + XAR(x)->header_size;
+}
+
+/* xar_parse_number
+ * text: value of a property, such as an offset or a size
+ * max: largest number to accept
+ * Returns: 0 and the number, or -1 if the text is anything else
+ * Summary: Everyone who reads the same property has to arrive at the same
+ * number.  strtoull() also takes signs, ignores what follows the number, and
+ * leaves it to the caller whether the result fits.
+ */
+int32_t xar_parse_number(const char *text, uint64_t max, uint64_t *number) {
+	uint64_t value = 0;
+
+	if( !text )
+		return -1;
+	while( isspace((unsigned char)*text) )
+		text++;
+	if( !isdigit((unsigned char)*text) )
+		return -1;
+	for( ; isdigit((unsigned char)*text); text++ ) {
+		unsigned digit = *text - '0';
+		if( value > max / 10 || value * 10 > max - digit )
+			return -1;
+		value = value * 10 + digit;
+	}
+	while( isspace((unsigned char)*text) )
+		text++;
+	if( *text )
+		return -1;
+	*number = value;
+	return 0;
 }
 
 /* xar_read_fd
